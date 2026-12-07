@@ -12,6 +12,7 @@ const { default: Support } = await server.ssrLoadModule('/src/components/Support
 const { default: SupportReport } = await server.ssrLoadModule('/src/components/SupportReport.jsx');
 const { default: SupportProgress } = await server.ssrLoadModule('/src/components/SupportProgress.jsx');
 const { KnowledgeOverview } = await server.ssrLoadModule('/src/components/ProjectKnowledge.jsx');
+const { default: Login } = await server.ssrLoadModule('/src/components/Login.jsx');
 const browser = new Window({ url: 'http://localhost/?view=support&thread=t1' });
 globalThis.window = browser;
 globalThis.document = browser.document;
@@ -325,4 +326,68 @@ test('分析处理过程中显示已等待时长', async t => {
   assert.match(document.body.textContent, /已等待/);
   await act(async () => { resolvePost(json(initial)); });
   await settle();
+});
+
+test('登录页首屏直出无 opacity:0 隐藏陷阱，且支持一键进入演示沙盒', async t => {
+  const ssrHtml = renderToStaticMarkup(React.createElement(Login, { info: { demo_enabled: true }, onSuccess() {} }));
+  assert.doesNotMatch(ssrHtml, /opacity:0/);
+  assert.match(ssrHtml, /体验演示沙盒/);
+
+  let demoEntered = null;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/demo/enter');
+    assert.equal(options.method, 'POST');
+    return json({ authenticated: true, demo: true });
+  });
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root'));
+  await act(() => root.render(React.createElement(Login, { info: { demo_enabled: true }, onSuccess: res => { demoEntered = res; } })));
+  await settle();
+  const btn = document.getElementById('demo-enter-btn');
+  assert.ok(btn);
+  await act(() => btn.click());
+  await settle();
+  assert.deepEqual(demoEntered, { demo: true });
+});
+
+test('展开检查点抽屉可拉取轨迹并从选定检查点分叉重跑', async t => {
+  const forkedSession = { ...ready, thread_id: 't2', parent_thread_id: 't1', parent_checkpoint_id: 'cp-step0', product_version: 'v2.0-fork' };
+  let forkedPayload = null;
+  mockApi(t, async (url, options) => {
+    if (url === '/api/support/sessions/t1/checkpoints') {
+      return json({
+        thread_id: 't1',
+        backend: 'sqlite',
+        checkpoints: [{ checkpoint_id: 'cp-step0-abcdef', step: 0, node: 'collect', status: 'awaiting_info', evidence_count: 0, forkable: true }],
+      });
+    }
+    if (url === '/api/support/sessions/t1/fork' && options.method === 'POST') {
+      forkedPayload = JSON.parse(options.body);
+      return json(forkedSession);
+    }
+    if (url === '/api/support/sessions/t2') return json(forkedSession);
+    return json(ready);
+  });
+  await mount();
+  const drawer = document.querySelector('details.support-checkpoints');
+  assert.ok(drawer);
+  drawer.open = true;
+  await act(() => drawer.dispatchEvent(new browser.Event('toggle')));
+  await settle();
+  assert.match(document.body.textContent, /cp-step0/);
+
+  const toggleBtn = [...document.querySelectorAll('button')].find(b => b.textContent === '选点分叉');
+  assert.ok(toggleBtn);
+  await act(() => toggleBtn.click());
+  await settle();
+
+  const forkForm = document.querySelector('form[aria-label="从检查点分叉重跑"]');
+  assert.ok(forkForm);
+  forkForm.elements.product_version.value = 'v2.0-fork';
+  await act(() => forkForm.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })));
+  await settle();
+  assert.equal(forkedPayload.checkpoint_id, 'cp-step0-abcdef');
+  assert.equal(forkedPayload.product_version, 'v2.0-fork');
+  assert.match(browser.location.search, /thread=t2/);
+  assert.match(document.body.textContent, /源自 #cp-step0/);
 });

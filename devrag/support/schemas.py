@@ -79,6 +79,30 @@ class SessionConfirm(Strict):
     resolution_note: str = Field(default='', max_length=2000)
 
 
+class SessionFork(Strict):
+    checkpoint_id: str = Field(min_length=1, max_length=128)
+    product_version: str | None = Field(default=None, max_length=200)
+    reproduction: str | None = Field(default=None, max_length=4000)
+    log_text: str | None = Field(default=None, max_length=LOG_LIMIT)
+
+    @field_validator('checkpoint_id', 'product_version', 'reproduction', 'log_text')
+    @classmethod
+    def strip_fork_text(cls, value, info):
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if info.field_name == 'checkpoint_id' and not cleaned:
+            raise ValueError('请选择有效的检查点编号')
+        return cleaned
+
+    @field_validator('log_text')
+    @classmethod
+    def bounded_fork_utf8(cls, value):
+        if value is not None and len(value.encode('utf-8')) > LOG_LIMIT:
+            raise ValueError('日志最多 64000 字节，请只粘贴故障前后的片段')
+        return value
+
+
 class Hypothesis(Strict):
     text: str = Field(min_length=1, max_length=1200)
     basis: list[str] = Field(min_length=1, max_length=4)

@@ -14,10 +14,10 @@ import HistoryKnowledge from './components/HistoryKnowledge.jsx';
 import ProjectKnowledge from './components/ProjectKnowledge.jsx';
 import Support from './components/Support.jsx';
 
-function WorkspaceHeader({ project, snapshot, info, onLogout, logoutBusy, historyOpen }) {
+function WorkspaceHeader({ project, snapshot, info, demo, onLogout, logoutBusy, historyOpen }) {
   const conversationOnly = (snapshot?.origin || project?.origin) === 'conversation';
   return <>
-    <header className="workspace-header"><div><div className="breadcrumb"><span>WORKSPACE</span><Icon name="chevron" size={11} /><span>{project?.name || '开始使用'}</span></div><h1>{project?.name || '项目知识库'}</h1><p>从代码与文档中找答案，回到原文核对。</p></div><div className="header-actions"><span className={`model-status ${info?.provider_configured ? '' : 'unconfigured'}`} title={info?.provider_configured ? [info.primary_model, info.fallback_model].filter(Boolean).join(' / ') : '回答模型尚未配置'}><span />{info?.provider_configured ? '回答模型已配置' : '仅检索可用'}</span><button className="icon-button logout-button" aria-label="退出登录" title="退出登录" onClick={onLogout} disabled={logoutBusy}><Icon name="logout" size={17} /></button></div></header>
+    <header className="workspace-header"><div><div className="breadcrumb"><span>WORKSPACE</span><Icon name="chevron" size={11} /><span>{project?.name || '开始使用'}</span>{demo && <span className="demo-pill">演示沙盒</span>}</div><h1>{project?.name || '项目知识库'}</h1><p>从代码与文档中找答案，回到原文核对。</p></div><div className="header-actions"><a className="button secondary" href="/">知识库</a><a className="button secondary" href="?view=support&mode=diagnose">技术客服</a><span className={`model-status ${info?.provider_configured ? '' : 'unconfigured'}`} title={info?.provider_configured ? [info.primary_model, info.fallback_model].filter(Boolean).join(' / ') : '回答模型尚未配置'}><span />{info?.provider_configured ? '回答模型已配置' : '仅检索可用'}</span><button className="icon-button logout-button" aria-label={demo ? '退出沙盒' : '退出登录'} title={demo ? '退出沙盒' : '退出登录'} onClick={onLogout} disabled={logoutBusy}><Icon name="logout" size={17} /></button></div></header>
     {project && !historyOpen && <div className="snapshot-strip"><div className="snapshot-identity"><Icon name="branch" size={16} /><strong>{project.branch}</strong><code>{conversationOnly ? '无 Git 快照' : shortCommit(snapshot?.commit || project.commit)}</code><span className={`snapshot-badge ${snapshot?.active === false ? 'historical' : ''}`}>{conversationOnly ? '历史会话资料' : snapshot?.active === false ? '历史快照' : '最新快照'}</span></div>{!conversationOnly && <div className="snapshot-counts"><span><b>{snapshot?.file_count ?? project.file_count}</b> 份文件</span><span className="strip-divider" /><span><b>{snapshot?.chunk_count ?? project.chunk_count}</b> 个片段</span></div>}</div>}
   </>;
 }
@@ -33,7 +33,7 @@ function useSelections(project, data) {
   return { snapshot, questionId, chooseSnapshot, chooseQuestion };
 }
 
-function Workspace({ info, onUnauthorized, onLogout, draft, setDraft }) {
+function Workspace({ info, demo, onUnauthorized, onLogout, draft, setDraft }) {
   const catalog = useCatalog(onUnauthorized);
   const [projectKey, setProjectKey] = useState(() => readPreference('project', null));
   const currentProject = catalog.projects.find((item) => item.id === projectKey) || catalog.projects[0] || null;
@@ -125,7 +125,7 @@ function Workspace({ info, onUnauthorized, onLogout, draft, setDraft }) {
     <a className="skip-link" href={historyOpen ? '#history-knowledge' : '#question-input'}>{historyOpen ? '跳到会话知识' : '跳到提问'}</a>
     <Sidebar projects={catalog.projects} project={project} snapshots={data.snapshots} snapshotId={snapshot?.id} history={data.history} questionId={questionId} loading={data.loading || catalog.loading} disabled={Boolean(busy)} onProject={selectProject} onSnapshot={(id) => { setHistoryOpen(false); selection.chooseSnapshot(id); setSearch(null); }} onQuestion={(id) => { setHistoryOpen(false); selection.chooseQuestion(id); setSearch(null); setActiveSource(null); }} onImport={() => setImportOpen(true)} onRefresh={data.refresh} onNew={newQuestion} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} historyOpen={historyOpen} onHistory={() => { setHistoryOpen(true); setMobileOpen(false); }} />
     <main className="workspace-main">
-      <WorkspaceHeader project={project} snapshot={snapshot} info={info} onLogout={logout} logoutBusy={logoutBusy} historyOpen={historyOpen} />
+      <WorkspaceHeader project={project} snapshot={snapshot} info={info} demo={demo} onLogout={logout} logoutBusy={logoutBusy} historyOpen={historyOpen} />
       {project && <div className="workspace-tabs" role="group" aria-label="项目视图"><button aria-pressed={!historyOpen} onClick={() => setHistoryOpen(false)}>项目问答</button><button aria-pressed={historyOpen} onClick={() => setHistoryOpen(true)}><Icon name="clock" size={15} />会话知识</button></div>}
       <div className="workspace-notices">
         {project && snapshot && !historyOpen && <button className="button secondary knowledge-open" onClick={() => setMapOpen(true)}><Icon name="file" size={15} />项目资料导航</button>}
@@ -151,10 +151,10 @@ function Workspace({ info, onUnauthorized, onLogout, draft, setDraft }) {
 export default function App() {
   const session = useSession();
   const [draft, setDraft] = useState('');
-  const logout = useCallback(async () => { await api('/logout', { method: 'POST', body: {} }); setDraft(''); session.setAuthenticated(false); }, [session.setAuthenticated]);
+  const logout = useCallback(async () => { await api('/logout', { method: 'POST', body: {} }); setDraft(''); session.setDemo(false); session.setAuthenticated(false); }, [session.setAuthenticated, session.setDemo]);
   if (session.authenticated === null) return <main className="boot-page"><Brand /><div className="card boot-card">{session.error ? <><Notice>{session.error}</Notice><button className="button primary" disabled={session.checking} onClick={() => session.check()}>{session.checking ? <Spinner label="连接中" /> : '重新连接工作台'}</button></> : <Spinner label="连接你的工作空间" />}</div></main>;
-  if (!session.authenticated) return <Login info={session.info} onSuccess={() => { session.setAuthenticated(true); session.check(); }} />;
-  if (new URLSearchParams(window.location.search).get('view') === 'diagnostics') return <Workspace info={session.info} onUnauthorized={session.expire} onLogout={logout} draft={draft} setDraft={setDraft} />;
-  if (new URLSearchParams(window.location.search).get('view') === 'support') return <Support onUnauthorized={session.expire} onLogout={logout} />;
-  return <ProjectKnowledge onUnauthorized={session.expire} onLogout={logout} />;
+  if (!session.authenticated) return <Login info={session.info} onSuccess={(result) => { session.setDemo(Boolean(result?.demo)); session.setAuthenticated(true); session.check(); }} />;
+  if (new URLSearchParams(window.location.search).get('view') === 'diagnostics') return <Workspace info={session.info} demo={session.demo} onUnauthorized={session.expire} onLogout={logout} draft={draft} setDraft={setDraft} />;
+  if (new URLSearchParams(window.location.search).get('view') === 'support') return <Support demo={session.demo} onUnauthorized={session.expire} onLogout={logout} />;
+  return <ProjectKnowledge demo={session.demo} onUnauthorized={session.expire} onLogout={logout} />;
 }

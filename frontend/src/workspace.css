@@ -306,6 +306,30 @@
 .login-note { display: flex; align-items: center; gap: 7px; color: #91a6c3; margin-top: 27px; padding-top: 20px; border-top: 1px solid #293c57; font-size: 10px; }
 .login-footer { display: flex; justify-content: space-between; gap: 20px; font-size: 10px; color: #8d9fba; border-top: 1px solid #233249; padding-top: 18px; overflow-wrap: anywhere; }
 .boot-page .boot-card { color: #a7bddc; background: #13233a; border-color: #304666; }
+.demo-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap; flex-shrink: 0; background: #153438; border: 1px solid #2b676e; color: #8fe3d9; }
+.workspace-header .demo-pill { background: #eef9f6; border-color: #b5e2d8; color: #226a5c; margin-left: 6px; }
+.workspace-header .header-actions > a.button { text-decoration: none; }
+.login-demo-box { margin-top: 14px; padding-top: 14px; border-top: 1px dashed #263954; display: flex; flex-direction: column; gap: 7px; }
+.login-demo-button { width: 100%; justify-content: space-between; }
+.login-demo-box > span { font-size: 11px; color: #8ea3c2; line-height: 1.6; }
+.fork-origin-chip { color: #88b8ff; font-family: Consolas, monospace; font-size: 11px; }
+.support-checkpoints { margin-top: 16px; background: #0d1727; }
+.support-checkpoints > summary { display: flex; align-items: center; gap: 9px; cursor: pointer; padding: 15px 18px; font-size: 13px; color: #c4d7f2; list-style: none; }
+.support-checkpoints > summary::-webkit-details-marker { display: none; }
+.support-checkpoints > summary > span { flex: 1; }
+.support-checkpoints[open] > summary > svg:last-child { transform: rotate(90deg); }
+.checkpoint-backend { font-size: 10px; padding: 2px 7px; border-radius: 5px; background: #1a2d49; border: 1px solid #2d4972; color: #9fc4ff; }
+.checkpoint-body { border-top: 1px solid var(--border); padding: 14px 18px 18px; }
+.checkpoint-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.checkpoint-list > li { border: 1px solid #22334c; border-radius: 9px; background: #101b2e; padding: 10px 13px; }
+.checkpoint-list > li.selected { border-color: #3f6ca8; background: #13223a; }
+.checkpoint-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.checkpoint-step { font-family: Consolas, monospace; font-size: 11px; color: #89a5ce; min-width: 24px; }
+.checkpoint-row strong { color: #d5e3f8; font-weight: 500; }
+.checkpoint-row code { font-size: 11px; color: #93b5e6; background: #0b1322; padding: 2px 6px; border-radius: 4px; }
+.checkpoint-meta { color: #94a6c2; font-size: 11px; margin-right: auto; }
+.checkpoint-fork-toggle { min-height: 30px !important; padding: 4px 10px !important; font-size: 11px !important; }
+.checkpoint-fork-form { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #2a3e5c; }
 @media (max-width: 1150px) {
   .support-material-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .support-start-layout { grid-template-columns: minmax(0, 1fr); }
@@ -329,9 +353,9 @@
   .login-proof { gap: 18px; }
 }
 @media (max-width: 720px) {
-  .knowledge-topbar { padding: 18px 20px 12px; flex-wrap: wrap; gap: 16px; }
-  .support-topnav { width: 100%; gap: 6px; }
-  .support-topnav .button { font-size: 12px; padding-inline: 12px; }
+  .knowledge-topbar { padding: 16px 16px 12px; flex-wrap: wrap; gap: 12px; }
+  .support-topnav { width: 100%; gap: 6px; flex-wrap: wrap; }
+  .support-topnav .button { font-size: 12px; padding-inline: 10px; gap: 5px; }
   .support-topnav button { margin-left: auto; }
   .support-main { padding: 20px 16px 26px; }
   .support-page-intro { gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }

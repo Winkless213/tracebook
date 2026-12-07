@@ -35,7 +35,7 @@ export function KnowledgeOverview({ data }) {
   </>;
 }
 
-export default function ProjectKnowledge({ onUnauthorized, onLogout }) {
+export default function ProjectKnowledge({ demo = false, onUnauthorized, onLogout }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,7 +61,7 @@ export default function ProjectKnowledge({ onUnauthorized, onLogout }) {
     finally { setBusy(false); }
   };
   return <div className="knowledge-shell">
-    <header className="knowledge-topbar"><Brand /><nav className="support-topnav" aria-label="工作台导航"><a className="button subtle" href="/" aria-current="page"><Icon name="books" />知识库</a><a className="button subtle" href="?view=support"><Icon name="support" />技术客服</a><button className="button subtle" disabled={busy} onClick={logout}><Icon name="logout" />退出</button></nav></header>
+    <header className="knowledge-topbar"><Brand /><nav className="support-topnav" aria-label="工作台导航">{demo && <span className="demo-pill">演示沙盒</span>}<a className="button subtle" href="/" aria-current="page"><Icon name="books" />知识库</a><a className="button subtle" href="?view=diagnostics"><Icon name="search" />快照问答</a><a className="button subtle" href="?view=support"><Icon name="support" />技术客服</a><button className="button subtle" disabled={busy} onClick={logout}><Icon name="logout" />{demo ? '退出沙盒' : '退出'}</button></nav></header>
     <main className="knowledge-main">
       <header className="knowledge-intro"><div><h1>知识库</h1><p>代码结构、历史决定与开发经验，按项目整理；供你和 AI 编码助手共用。遇到具体问题，进入技术客服。</p></div><a className="button secondary" href="?view=support"><Icon name="support" size={19} />开始一次排查<Icon name="arrow" size={17} /></a></header>
       {error && <div className="knowledge-error"><Notice>{error}</Notice><button className="button" onClick={() => refresh()}>重新连接</button></div>}

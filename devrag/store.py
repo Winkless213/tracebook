@@ -196,6 +196,20 @@ class Store:
         with self.db() as db:
             db.execute('INSERT INTO events(question_id,kind,message,created_at) VALUES(?,?,?,?)', (identifier, kind, message, now()))
 
+    def events_since(self, identifier, after_id=0):
+        with self.db() as db:
+            row = db.execute('SELECT status FROM questions WHERE id=?', (identifier,)).fetchone()
+            if row is None:
+                raise KeyError(identifier)
+            events = [
+                dict(item)
+                for item in db.execute(
+                    'SELECT id,kind,message,created_at FROM events WHERE question_id=? AND id>? ORDER BY id',
+                    (identifier, max(0, int(after_id))),
+                )
+            ]
+        return row['status'], events
+
     def claim(self):
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')

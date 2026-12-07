@@ -3,6 +3,7 @@ import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -13,6 +14,7 @@ from filelock import FileLock
 from pydantic import Field
 
 from .auth import Auth
+from .demo import DemoWorkspace, TrustedRateLimiter
 from .developer_knowledge import KnowledgeFiles
 from .distill import Distiller, HistoryWorker
 from .history import DistillRequest, HistoryProject, HistoryStore, SyncBatch
@@ -20,6 +22,7 @@ from .llm import LLM
 from .models import Bundle, Question, Search, Strict
 from .retrieval import VECTOR_METHODS, Retriever
 from .semantic import LocalModels
+from .sse import parse_last_event_id, sse_response, stream_question_events
 from .store import Store
 from .support import SupportService
 from .support.api import support_router
@@ -74,6 +77,25 @@ def create_app(data_dir=None, model=None, start_worker=True, distill_model=None,
     history_worker = HistoryWorker(history, distiller)
     knowledge_files = KnowledgeFiles(os.getenv('DEVELOPER_KNOWLEDGE_DIR', str(root / 'developer-knowledge')))
     support = SupportService(root, support_model, SupportKnowledge(retriever, knowledge_files), support_search)
+    owner_ws = SimpleNamespace(
+        is_demo=False,
+        store=store,
+        retriever=retriever,
+        knowledge_files=knowledge_files,
+        support=support,
+        history=history,
+        worker=worker,
+        llm=llm,
+    )
+    demo = DemoWorkspace(root)
+    demo_limiter = TrustedRateLimiter(limit=int(os.getenv('DEMO_WRITE_RPM', '30')), window_seconds=60.0)
+
+    def resolve_workspace(request: Request):
+        if auth.valid(request.cookies.get('tracebook_session')):
+            return owner_ws
+        if request.cookies.get('tracebook_demo') == '1':
+            return demo.ensure_ready()
+        return None
 
     @asynccontextmanager
     async def lifespan(app):
@@ -92,22 +114,34 @@ def create_app(data_dir=None, model=None, start_worker=True, distill_model=None,
                 await asyncio.gather(asyncio.to_thread(thread.join, 155), asyncio.to_thread(history_thread.join, 155))
             lock.release()
             support.close()
+            demo.close()
 
     app = FastAPI(title='Tracebook', lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.store, app.state.worker = store, worker
     app.state.history, app.state.history_worker = history, history_worker
     app.state.support = support
-    app.include_router(support_router(support))
+    app.state.demo = demo
+    app.include_router(support_router(lambda request: resolve_workspace(request).support))
     app.add_middleware(BodyLimit)
 
     @app.middleware('http')
     async def guard(request, call_next):
         path = request.url.path
-        public = {'/api/info', '/api/session', '/api/login'}
+        public = {'/api/info', '/api/session', '/api/login', '/api/demo/enter'}
         if request.method == 'POST' and request.headers.get('X-Requested-With') != 'Tracebook':
             return JSONResponse({'detail': '请求缺少来源校验'}, 403)
-        if path.startswith('/api/') and path not in public and not auth.valid(request.cookies.get('tracebook_session')):
-            return JSONResponse({'detail': '请先登录'}, 401)
+        if path == '/api/demo/enter' and request.method == 'POST' and not demo_limiter.allow(request):
+            return JSONResponse({'detail': '演示沙盒请求过于频繁，请稍后再试'}, 429)
+        if path.startswith('/api/') and path not in public:
+            ws = resolve_workspace(request)
+            if ws is None:
+                return JSONResponse({'detail': '请先登录'}, 401)
+            request.state.workspace = ws
+            if ws.is_demo:
+                if path == '/api/import' or (path.startswith('/api/history/') and request.method == 'POST'):
+                    return JSONResponse({'detail': '演示沙盒仅开放公开示例项目的检索、问答与排障体验'}, 403)
+                if request.method == 'POST' and not demo_limiter.allow(request):
+                    return JSONResponse({'detail': '演示沙盒请求过于频繁，请稍后再试'}, 429)
         response = await call_next(request)
         response.headers.update({'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
             'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"})
@@ -139,13 +173,28 @@ def create_app(data_dir=None, model=None, start_worker=True, distill_model=None,
         return {'status': 'ok', 'app': 'devrag', 'release': os.getenv('APP_RELEASE', 'dev')}
 
     @app.get('/api/info')
-    def info():
-        return {'name': 'Tracebook', 'release': os.getenv('APP_RELEASE', 'dev'), 'provider_configured': llm.configured, 'primary_model': llm.primary, 'fallback_model': llm.fallback,
-                'distill_configured': distiller.configured, 'distill_model': distiller.model}
+    def info(request: Request):
+        ws = resolve_workspace(request)
+        in_demo = bool(ws and ws.is_demo)
+        return {
+            'name': 'Tracebook',
+            'release': os.getenv('APP_RELEASE', 'dev'),
+            'provider_configured': True if in_demo else llm.configured,
+            'primary_model': 'sandbox-citation-engine' if in_demo else llm.primary,
+            'fallback_model': 'sandbox-citation-verifier' if in_demo else llm.fallback,
+            'distill_configured': False if in_demo else distiller.configured,
+            'distill_model': distiller.model,
+            'demo_enabled': True,
+            'checkpoint_backend': support.checkpoint_backend,
+        }
 
     @app.get('/api/session')
     def session(request: Request):
-        return {'authenticated': auth.valid(request.cookies.get('tracebook_session'))}
+        if auth.valid(request.cookies.get('tracebook_session')):
+            return {'authenticated': True, 'demo': False}
+        if request.cookies.get('tracebook_demo') == '1':
+            return {'authenticated': True, 'demo': True}
+        return {'authenticated': False, 'demo': False}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):
@@ -153,120 +202,149 @@ def create_app(data_dir=None, model=None, start_worker=True, distill_model=None,
             token = auth.login(body.password)
         except ValueError as exc:
             raise HTTPException(401, str(exc)) from None
-        response = JSONResponse({'authenticated': True})
+        response = JSONResponse({'authenticated': True, 'demo': False})
         response.set_cookie('tracebook_session', token, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=28800)
+        response.delete_cookie('tracebook_demo')
+        return response
+
+    @app.post('/api/demo/enter')
+    def enter_demo(request: Request):
+        demo.ensure_ready()
+        response = JSONResponse({'authenticated': True, 'demo': True})
+        response.set_cookie('tracebook_demo', '1', httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=14400)
+        response.delete_cookie('tracebook_session')
         return response
 
     @app.post('/api/logout')
     def logout():
-        response = JSONResponse({'authenticated': False})
+        response = JSONResponse({'authenticated': False, 'demo': False})
         response.delete_cookie('tracebook_session')
+        response.delete_cookie('tracebook_demo')
         return response
 
     @app.get('/api/projects')
-    def projects():
-        return store.projects()
+    def projects(request: Request):
+        return request.state.workspace.store.projects()
 
     @app.get('/api/developer-knowledge')
-    def developer_knowledge():
-        return knowledge_files.catalog()
+    def developer_knowledge(request: Request):
+        return request.state.workspace.knowledge_files.catalog()
 
     @app.get('/api/developer-knowledge/{project}/documents/{name}')
-    def developer_document(project: str, name: str):
-        return FileResponse(knowledge_files.document(project, name), media_type='text/markdown; charset=utf-8', filename=name)
+    def developer_document(project: str, name: str, request: Request):
+        return FileResponse(request.state.workspace.knowledge_files.document(project, name), media_type='text/markdown; charset=utf-8', filename=name)
 
     @app.get('/api/projects/{identifier}/snapshots')
-    def snapshots(identifier: str):
-        store.resolve(identifier)
-        return store.snapshots(identifier)
+    def snapshots(identifier: str, request: Request):
+        ws_store = request.state.workspace.store
+        ws_store.resolve(identifier)
+        return ws_store.snapshots(identifier)
 
     @app.get('/api/projects/{identifier}/knowledge-map')
-    def knowledge_map(identifier: str, snapshot_id: str | None = None):
-        return store.knowledge_map(identifier, snapshot_id)
+    def knowledge_map(identifier: str, request: Request, snapshot_id: str | None = None):
+        return request.state.workspace.store.knowledge_map(identifier, snapshot_id)
 
     @app.post('/api/import')
-    def ingest(bundle: Bundle):
-        return store.ingest(bundle)
+    def ingest(bundle: Bundle, request: Request):
+        return request.state.workspace.store.ingest(bundle)
 
     @app.get('/api/samples')
     def samples():
         return SAMPLES
 
     @app.get('/api/history/sessions')
-    def history_sessions(project_id: str):
-        return history.sessions(project_id)
+    def history_sessions(project_id: str, request: Request):
+        return request.state.workspace.history.sessions(project_id)
 
     @app.post('/api/history/projects')
-    def history_project(body: HistoryProject):
-        return history.create_project(body.name)
+    def history_project(body: HistoryProject, request: Request):
+        return request.state.workspace.history.create_project(body.name)
 
     @app.get('/api/history/sessions/{identifier}')
-    def history_session(identifier: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=100)):
-        return history.session(identifier, offset, limit)
+    def history_session(identifier: str, request: Request, offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=100)):
+        return request.state.workspace.history.session(identifier, offset, limit)
 
     @app.get('/api/history/records/{identifier}')
-    def history_record(identifier: str):
-        return history.record(identifier)
+    def history_record(identifier: str, request: Request):
+        return request.state.workspace.history.record(identifier)
 
     @app.post('/api/history/sync')
-    def history_sync(body: SyncBatch):
+    def history_sync(body: SyncBatch, request: Request):
         if body.auto_distill and not distiller.configured:
             raise HTTPException(503, '服务器尚未配置提炼模型，可关闭自动提炼后同步原文')
-        return history.sync(body)
+        return request.state.workspace.history.sync(body)
 
     @app.post('/api/history/sessions/{identifier}/distill')
-    def history_distill(identifier: str, body: DistillRequest):
+    def history_distill(identifier: str, body: DistillRequest, request: Request):
         if not distiller.configured:
             raise HTTPException(503, '服务器尚未配置提炼模型；原文仍可检索')
-        return history.enqueue(identifier, body.record_ids)
+        return request.state.workspace.history.enqueue(identifier, body.record_ids)
 
     @app.get('/api/history/jobs/{identifier}')
-    def history_job(identifier: str):
-        return history.job(identifier)
+    def history_job(identifier: str, request: Request):
+        return request.state.workspace.history.job(identifier)
 
     @app.post('/api/history/jobs/{identifier}/retry')
-    def history_retry(identifier: str):
+    def history_retry(identifier: str, request: Request):
         if not distiller.configured:
             raise HTTPException(503, '服务器尚未配置提炼模型')
-        return history.action(identifier, 'retry')
+        return request.state.workspace.history.action(identifier, 'retry')
 
     @app.post('/api/history/jobs/{identifier}/cancel')
-    def history_cancel(identifier: str):
-        return history.action(identifier, 'cancel')
+    def history_cancel(identifier: str, request: Request):
+        return request.state.workspace.history.action(identifier, 'cancel')
 
     @app.post('/api/search')
-    def search(body: Search):
-        return retriever.search(body.project_id, body.question, body.snapshot_id, body.top_k)
+    def search(body: Search, request: Request):
+        return request.state.workspace.retriever.search(body.project_id, body.question, body.snapshot_id, body.top_k)
 
     @app.post('/api/questions', status_code=201)
-    def create(body: Question, idempotency_key: str = Header(min_length=8, max_length=100)):
-        if not llm.configured:
+    def create(body: Question, request: Request, idempotency_key: str = Header(min_length=8, max_length=100)):
+        ws = request.state.workspace
+        if not ws.is_demo and not llm.configured:
             raise HTTPException(503, '服务器尚未配置模型；仍可使用仅检索')
-        return store.create_question(body.project_id, body.question, idempotency_key, body.snapshot_id)
+        created = ws.store.create_question(body.project_id, body.question, idempotency_key, body.snapshot_id)
+        if ws.is_demo:
+            ws.worker.process_next()
+            return ws.store.question(created['id'])
+        return created
 
     @app.get('/api/questions')
-    def questions(project_id: str):
-        return [{key: value for key, value in question.items() if key in {'id', 'project_id', 'question', 'status', 'created_at', 'updated_at', 'snapshot_id', 'commit', 'error', 'stale'}} for question in store.questions(project_id)]
+    def questions(project_id: str, request: Request):
+        ws_store = request.state.workspace.store
+        return [{key: value for key, value in question.items() if key in {'id', 'project_id', 'question', 'status', 'created_at', 'updated_at', 'snapshot_id', 'commit', 'error', 'stale'}} for question in ws_store.questions(project_id)]
 
     @app.get('/api/questions/{identifier}')
-    def question(identifier: str):
-        return store.question(identifier)
+    def question(identifier: str, request: Request):
+        return request.state.workspace.store.question(identifier)
+
+    @app.get('/api/questions/{identifier}/stream')
+    async def stream_question(identifier: str, request: Request, last_event_id: int | None = Query(default=None, ge=0)):
+        ws_store = request.state.workspace.store
+        ws_store.question(identifier)
+        after_id = parse_last_event_id(request, last_event_id)
+        return sse_response(stream_question_events(ws_store, identifier, after_id=after_id))
 
     @app.post('/api/questions/{identifier}/retry')
-    def retry(identifier: str):
-        return store.action(identifier, 'retry')
+    def retry(identifier: str, request: Request):
+        ws = request.state.workspace
+        updated = ws.store.action(identifier, 'retry')
+        if ws.is_demo:
+            ws.worker.process_next()
+            return ws.store.question(identifier)
+        return updated
 
     @app.post('/api/questions/{identifier}/cancel')
-    def cancel(identifier: str):
-        return store.action(identifier, 'cancel')
+    def cancel(identifier: str, request: Request):
+        return request.state.workspace.store.action(identifier, 'cancel')
 
     @app.get('/api/sources/{snapshot_id}')
-    def source(snapshot_id: str, path: str):
-        return store.source(snapshot_id, path)
+    def source(snapshot_id: str, path: str, request: Request):
+        return request.state.workspace.store.source(snapshot_id, path)
 
     @app.get('/api/questions/{identifier}/export')
-    def export(identifier: str):
-        question = store.question(identifier)
+    def export(identifier: str, request: Request):
+        question = request.state.workspace.store.question(identifier)
         if question['status'] != 'completed':
             raise HTTPException(409, '尚无可导出结果')
         result = question['result']

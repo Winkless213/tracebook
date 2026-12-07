@@ -24,7 +24,15 @@ class SupportStore:
                     latency_ms INTEGER,input_tokens INTEGER,output_tokens INTEGER,error TEXT,created_at TEXT);
                 CREATE TABLE IF NOT EXISTS support_conversations(id TEXT PRIMARY KEY,project_id TEXT,title TEXT,
                     created_at TEXT,updated_at TEXT,turns TEXT);
+                CREATE TABLE IF NOT EXISTS support_events(id INTEGER PRIMARY KEY,thread_id TEXT,kind TEXT,node TEXT,
+                    checkpoint_id TEXT,message TEXT,created_at TEXT);
+                CREATE INDEX IF NOT EXISTS support_event_thread ON support_events(thread_id,id);
             ''')
+            columns = {row[1] for row in db.execute('PRAGMA table_info(support_sessions)')}
+            if 'parent_thread_id' not in columns:
+                db.execute('ALTER TABLE support_sessions ADD COLUMN parent_thread_id TEXT')
+            if 'parent_checkpoint_id' not in columns:
+                db.execute('ALTER TABLE support_sessions ADD COLUMN parent_checkpoint_id TEXT')
 
     @contextmanager
     def db(self):
@@ -36,10 +44,13 @@ class SupportStore:
         finally:
             db.close()
 
-    def create_session(self, thread_id, project_id, symptom):
+    def create_session(self, thread_id, project_id, symptom, *, parent_thread_id=None, parent_checkpoint_id=None):
         with self.db() as db:
-            db.execute('INSERT INTO support_sessions(thread_id,created_at,updated_at,project_id,symptom,status,pending,error,case_id) '
-                       "VALUES(?,?,?,?,?,'starting',NULL,NULL,NULL)", (thread_id, now(), now(), project_id, symptom))
+            db.execute(
+                'INSERT INTO support_sessions(thread_id,created_at,updated_at,project_id,symptom,status,pending,error,case_id,'
+                "parent_thread_id,parent_checkpoint_id) VALUES(?,?,?,?,?,'starting',NULL,NULL,NULL,?,?)",
+                (thread_id, now(), now(), project_id, symptom, parent_thread_id, parent_checkpoint_id),
+            )
 
     def mark(self, thread_id, status, pending=None, error=None):
         with self.db() as db:
@@ -61,8 +72,30 @@ class SupportStore:
 
     def sessions(self):
         with self.db() as db:
-            return [dict(row) for row in db.execute('SELECT thread_id,project_id,symptom,status,error,case_id,created_at,updated_at '
-                                                    'FROM support_sessions ORDER BY created_at DESC LIMIT 100')]
+            return [
+                dict(row)
+                for row in db.execute(
+                    'SELECT thread_id,project_id,symptom,status,error,case_id,parent_thread_id,parent_checkpoint_id,'
+                    'created_at,updated_at FROM support_sessions ORDER BY created_at DESC LIMIT 100'
+                )
+            ]
+
+    def event(self, thread_id, kind, message, *, node='', checkpoint_id=''):
+        with self.db() as db:
+            return db.execute(
+                'INSERT INTO support_events(thread_id,kind,node,checkpoint_id,message,created_at) VALUES(?,?,?,?,?,?)',
+                (thread_id, kind, node, checkpoint_id, message, now()),
+            ).lastrowid
+
+    def events(self, thread_id, after_id=0):
+        with self.db() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    'SELECT id,kind,node,checkpoint_id,message,created_at FROM support_events WHERE thread_id=? AND id>? ORDER BY id',
+                    (thread_id, max(0, int(after_id))),
+                )
+            ]
 
     def save_case(self, state):
         thread_id = state['thread_id']

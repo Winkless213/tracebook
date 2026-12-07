@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tracebook}
+      POSTGRES_USER: ${POSTGRES_USER:-tracebook}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - tracebook_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-tracebook} -d $${POSTGRES_DB:-tracebook}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SUPPORT_POSTGRES_URL: postgresql://${POSTGRES_USER:-tracebook}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tracebook}
+
+volumes:
+  tracebook_pgdata:

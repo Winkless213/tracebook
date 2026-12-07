@@ -13,8 +13,10 @@
 - 每条结论必须引用真实片段并逐字匹配原文，校验不过不展示，证据不足时明确说不足；开发会话（Codex / Claude Code 的 JSONL）脱敏归档后可提炼候选经验。
 
 **技术客服 Agent**（`devrag/support/`）
-- 两种模式：日常答疑和工单排查。排查用 LangGraph `StateGraph`：缺日志或版本时 `interrupt` 暂停追问，补充后恢复；`SqliteSaver` 持久化检查点，服务重启后可继续。
+- 两种模式：日常答疑和工单排查。排查用 LangGraph `StateGraph`：缺日志或版本时 `interrupt` 暂停追问，补充后恢复；默认 `SqliteSaver` 持久化检查点，配置 `SUPPORT_POSTGRES_URL`（可配合 `compose.postgres.yaml`）时切换 `PostgresSaver`，服务重启后可继续。
+- 支持 **检查点轨迹回溯与时间旅行分叉（Time-Travel Fork）**：可展开任意工单的历史检查点链，选定历史 `checkpoint_id` 覆写版本、复现条件或脱敏日志派生新分支对照结论；问答与排障进度均提供支持 `Last-Event-ID` 续传的 SSE 事件流（前端不可用时自动回退轮询）。
 - 模型通过 function calling 自主决定是否联网搜索：第一轮 `tool_choice=auto`，搜索后第二轮 `tool_choice=none` 综合作答；日志先脱敏（私钥、Authorization、Cookie、令牌、JWT、邮箱等）再发给模型，主备模型有限重试，答疑轻量、排查用更高推理档位，每次尝试的模型、耗时和用量都有记录。
+- 登录页内置**物理隔离的公开演示沙盒**（独立 `demo_sandbox/` 存储，禁止访问私人库、快照导入与历史同步，写请求校验可信回环对端后按真实客户端 IP 限流），支持免密实测证据问答、断点续跑与检查点分叉。
 
 ## 环境要求
 

@@ -73,11 +73,31 @@ export function useSupportSession(threadId, settings, onUpdate, onUnauthorized, 
     if (!draft) refresh();
     return () => { scope.current.abort(); reading.current = 0; sequence.current++; };
   }, [refresh, draft]);
+  const lastEventId = useRef(0);
+  useEffect(() => { lastEventId.current = 0; }, [threadId]);
   useEffect(() => {
-    if (session?.status !== 'processing' || busy || needsCheck) return;
+    if (session?.events?.length) {
+      lastEventId.current = Math.max(lastEventId.current, session.events[session.events.length - 1].id || 0);
+    }
+  }, [session?.events]);
+  useEffect(() => {
+    if (session?.status !== 'processing' || busy || needsCheck || resource !== 'sessions') return;
+    if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
+      const suffix = lastEventId.current > 0 ? `?last_event_id=${lastEventId.current}` : '';
+      const stream = new window.EventSource(`/api/support/sessions/${encodeURIComponent(threadId)}/stream${suffix}`);
+      let fallback;
+      const onStep = event => {
+        if (event.lastEventId) lastEventId.current = Math.max(lastEventId.current, Number(event.lastEventId) || 0);
+        refresh();
+      };
+      stream.addEventListener('step', onStep);
+      stream.addEventListener('end', event => { stream.close(); onStep(event); });
+      stream.onerror = () => { stream.close(); fallback = setInterval(refresh, 3000); };
+      return () => { stream.close(); if (fallback) clearInterval(fallback); };
+    }
     const timer = setInterval(refresh, 3000);
     return () => clearInterval(timer);
-  }, [session?.status, busy, needsCheck, refresh]);
+  }, [threadId, resource, session?.status, busy, needsCheck, refresh]);
   const write = async (action, body = {}) => {
     if (writing.current || needsCheck) return null;
     const signal = scope.current?.signal;
