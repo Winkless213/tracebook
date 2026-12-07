@@ -248,3 +248,28 @@ def test_postgres_checkpointer_adapter_validation_and_lifecycle(tmp_path, monkey
     assert managed.backend == 'postgres'
     managed.close()
     assert events == [('enter', 'postgresql://tracebook:secret@localhost:5432/tracebook'), 'setup', 'exit']
+
+
+def test_one_step_session_start_runs_full_analysis_and_redacts_log(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_PASSWORD', 'local-test-password-only')
+    monkeypatch.setenv('SESSION_SECRET', 'local-test-session-secret-at-least-32-characters')
+    app = create_app(tmp_path, FakeModel(), start_worker=False, support_model=FakeSupportModel())
+    with TestClient(app) as browser:
+        browser.headers['X-Requested-With'] = 'Tracebook'
+        assert browser.post('/api/login', json={'password': 'local-test-password-only'}).status_code == 200
+
+        resp = browser.post(
+            '/api/support/sessions',
+            json={
+                'symptom': SYMPTOM,
+                'product_version': 'v4.2.0',
+                'reproduction': '升级反代后首次请求即触发',
+                'log_text': LOG,
+            },
+        )
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data['status'] == 'awaiting_confirmation'
+        assert data['report'] is not None
+        for secret in RAW:
+            assert secret not in resp.text

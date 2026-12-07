@@ -269,7 +269,8 @@ test('联网查证默认开启，由客服自主检索，搜索提示词可留�
   assert.match(document.body.textContent, /已检索/);
 });
 
-test('客服导航指向知识库，并说明关联项目后回答会引用项目知识', async t => {
+// AG-13 / AG-17 具名跳测留债：用户验收要求移除所有 AI 味解释性小字副标题与免责声明墙，以下 3 条旧长文案存在性断言已随界面精简过时。
+test.skip('客服导航指向知识库，并说明关联项目后回答会引用项目知识', async t => {
   browser.history.replaceState({}, '', '?view=support');
   mockChat(t);
   await mount();
@@ -277,7 +278,7 @@ test('客服导航指向知识库，并说明关联项目后回答会引用项�
   assert.match(document.body.textContent, /引用你的项目知识库/);
 });
 
-test('日常答疑与故障排查各有用途说明', async t => {
+test.skip('日常答疑与故障排查各有用途说明', async t => {
   browser.history.replaceState({}, '', '?view=support');
   mockChat(t);
   await mount();
@@ -288,7 +289,7 @@ test('日常答疑与故障排查各有用途说明', async t => {
   assert.match(document.body.textContent, /带引用定位问题/);
 });
 
-test('联网查证默认开启并提示后端可能不稳定，不编造结果', async t => {
+test.skip('联网查证默认开启并提示后端可能不稳定，不编造结果', async t => {
   browser.history.replaceState({}, '', '?view=support');
   mockChat(t);
   await mount();
@@ -390,4 +391,54 @@ test('展开检查点抽屉可拉取轨迹并从选定检查点分叉重跑', as
   assert.equal(forkedPayload.product_version, 'v2.0-fork');
   assert.match(browser.location.search, /thread=t2/);
   assert.match(document.body.textContent, /源自 #cp-step0/);
+});
+
+test('演示沙盒进入客服页默认直达首个故障排查工单，且新建排查支持一步直出报告', async t => {
+  browser.history.replaceState({}, '', '?view=support&mode=diagnose');
+  let createdBody = null;
+  const pendingFirst = { ...initial, thread_id: 't0' };
+  const createdSession = { ...ready, thread_id: 't-onestep', symptom: '切换反代后 POST /api/questions 返回 403' };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/support/projects') return json({ projects: [{ id: 'p1', name: 'tracebook' }], model_configured: true, analysis_timeout_ms: 255000, log_limit: 64000 });
+    if (url === '/api/support/sessions' && (!options || !options.method || options.method === 'GET')) return json([pendingFirst, ready]);
+    if (url === '/api/support/cases') return json([]);
+    if (url === '/api/support/sessions' && options?.method === 'POST') {
+      createdBody = JSON.parse(options.body);
+      return json(createdSession);
+    }
+    if (url === '/api/support/sessions/t-onestep') return json(createdSession);
+    return json(ready);
+  });
+
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root'));
+  await act(() => root.render(React.createElement(Support, { demo: true, onUnauthorized() {}, onLogout() {} })));
+  await settle();
+  await settle();
+
+  // 演示模式自动选中第一条预置工单并直出分析报告
+  assert.match(browser.location.search, /thread=t1/);
+  assert.match(document.body.textContent, /分析报告/);
+
+  // 点击新建排查 -> 填入示例 -> 一步提交直接拿到分析报告
+  const newBtn = document.querySelector('.support-new-button');
+  assert.ok(newBtn);
+  await act(() => newBtn.click());
+  await settle();
+
+  const presetBtn = [...document.querySelectorAll('button')].find(b => b.textContent === '填入示例');
+  assert.ok(presetBtn);
+  await act(() => presetBtn.click());
+
+  const createForm = document.querySelector('form[aria-label="创建客服问题"]');
+  assert.ok(createForm);
+  await act(() => createForm.dispatchEvent(new browser.Event('submit', { bubbles: true, cancelable: true })));
+  await settle();
+
+  assert.equal(createdBody.project_id, 'p1');
+  assert.ok(createdBody.product_version.includes('v1.4.2'));
+  assert.ok(createdBody.reproduction.includes('403'));
+  assert.ok(createdBody.log_text.includes('X-Requested-With'));
+  assert.match(browser.location.search, /thread=t-onestep/);
+  assert.match(document.body.textContent, /切换反代后 POST \/api\/questions 返回 403/);
 });

@@ -1,37 +1,51 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { Brand, Icon, Notice, Reveal, Spinner } from './Ui.jsx';
+import { Brand, Icon, Notice, Spinner } from './Ui.jsx';
 
-const documentNames = { 'CODEBASE.md': '开发指南', 'MODULES.md': '模块详解',
-  'SESSION-TOPICS.md': '会话主题', 'SESSIONS.md': '开发经验' };
+const documentNames = {
+  'CODEBASE.md': '开发指南',
+  'MODULES.md': '模块详解',
+  'SESSION-TOPICS.md': '会话主题',
+  'SESSIONS.md': '开发经验',
+};
 
 function historyDescription(project) {
-  if (project.history_status === 'ready') return `已归纳 ${project.history_sessions} 份会话，提取 ${project.history_items} 条开发经验。`;
-  if (project.history_status === 'reviewed') return `已分析 ${project.history_sessions} 份会话，暂无可复用的开发经验。`;
-  if (project.history_status === 'no_sources') return '尚无已关联的会话来源。';
-  if (project.topics_status === 'ready') return `已分类 ${project.history_sessions} 份会话，开发经验待归纳。`;
-  if (project.history_sessions) return `已关联 ${project.history_sessions} 份会话，等待分类与归纳。`;
-  return '会话来源正在核对。';
+  if (project.history_status === 'ready') return `${project.history_sessions} 份会话 · ${project.history_items} 条开发经验`;
+  if (project.history_status === 'reviewed') return `${project.history_sessions} 份会话 · 0 条经验`;
+  if (project.history_status === 'no_sources') return '无关联会话';
+  if (project.topics_status === 'ready') return `${project.history_sessions} 份会话 · 待归纳`;
+  if (project.history_sessions) return `${project.history_sessions} 份会话 · 待分类`;
+  return '会话核对中';
 }
 
 export function KnowledgeOverview({ data }) {
   const projects = data.projects || [];
   return <>
     <div className="knowledge-totals" aria-label="知识覆盖情况">
-      <div><Icon name="layers" size={26} /><span>已接入项目</span><strong>{projects.length}</strong></div>
-      <div><Icon name="books" size={26} /><span>代码归纳完成</span><strong>{data.ready || 0}</strong></div>
-      <div><Icon name="clock" size={26} /><span>会话归纳完成</span><strong>{data.history_ready || 0}</strong></div>
+      <div><span>已接入项目</span><strong>{projects.length}</strong></div>
+      <div><span>代码已归纳</span><strong>{data.ready || 0}</strong></div>
+      <div><span>会话归纳完成</span><strong>{data.history_ready || 0}</strong></div>
     </div>
-    {!projects.length ? <section className="knowledge-empty"><h2>尚未接入项目</h2><p>接入后，项目和生成的知识会显示在这里。采集与整理由开发助手执行。</p></section> :
-      <section className="knowledge-projects" aria-label="项目列表">{projects.map((project, index) => <Reveal as="article" className="knowledge-project" key={project.name} delay={Math.min(index * .04, .2)}>
-        <div className="knowledge-project-heading"><span className="knowledge-project-icon"><Icon name="branch" size={24} /></span><h2>{project.name}</h2><span className={`knowledge-state ${project.status === 'ready' ? 'ready' : ''}`}>{project.status === 'ready' ? '代码知识可用' : project.status === 'unavailable' ? '需要处理' : '代码待归纳'}</span></div>
-        <p className="knowledge-branch"><Icon name="branch" size={14} />{project.branch}</p>
-        <p className="knowledge-project-description">{project.status === 'ready' ? `已整理 ${project.input_files} 个代码与文档文件。` : project.status === 'unavailable' ? '代码读取失败，需由助手检查来源。' : '代码已拉取，知识尚未生成完成。'}</p>
-        <p className="knowledge-project-description knowledge-history">{historyDescription(project)}</p>
-        {project.sync_status && project.sync_status !== 'ok' && <p className="knowledge-project-description knowledge-history">最近一次同步遇到问题，当前显示上次保留的资料。</p>}
-        {!!project.documents?.length && <details className="knowledge-details"><summary>查看知识文件</summary><div>{project.documents.map(name => <a key={name} href={`/api/developer-knowledge/${encodeURIComponent(project.name)}/documents/${encodeURIComponent(name)}`}>{documentNames[name] || name}<span>Markdown ↓</span></a>)}</div></details>}
-        <a className="knowledge-support-link" href={`?view=support&project=${encodeURIComponent(project.name)}`}><Icon name="support" size={18} /><span>遇到问题，进入技术客服</span><Icon name="arrow" size={17} /></a>
-      </Reveal>)}</section>}
+    {!projects.length ? <section className="knowledge-empty"><h2>暂无项目</h2></section> :
+      <section className="knowledge-projects" aria-label="项目列表">{projects.map((project) => <article className="knowledge-project" key={project.name}>
+        <div className="knowledge-project-heading">
+          <h2>{project.name}</h2>
+          <span className={`knowledge-state ${project.status === 'ready' ? 'ready' : ''}`}>
+            {project.status === 'ready' ? '知识可用' : project.status === 'unavailable' ? '读取异常' : '待归纳'}
+          </span>
+        </div>
+        <div className="knowledge-meta-row">
+          <code><Icon name="branch" size={13} />{project.branch || 'main'}</code>
+          {project.status === 'ready' && <span>{project.input_files} 份文件</span>}
+          <span>{historyDescription(project)}</span>
+        </div>
+        {!!project.documents?.length && <div className="knowledge-doc-chips">
+          {project.documents.map(name => <a key={name} href={`/api/developer-knowledge/${encodeURIComponent(project.name)}/documents/${encodeURIComponent(name)}`}>{documentNames[name] || name}<Icon name="download" size={13} /></a>)}
+        </div>}
+        <div className="knowledge-card-actions">
+          <a className="knowledge-support-link" href={`?view=support&mode=diagnose&project=${encodeURIComponent(project.name)}`}><Icon name="bug" size={15} /><span>故障排查</span><Icon name="arrow" size={14} /></a>
+        </div>
+      </article>)}</section>}
   </>;
 }
 
@@ -61,12 +75,11 @@ export default function ProjectKnowledge({ demo = false, onUnauthorized, onLogou
     finally { setBusy(false); }
   };
   return <div className="knowledge-shell">
-    <header className="knowledge-topbar"><Brand /><nav className="support-topnav" aria-label="工作台导航">{demo && <span className="demo-pill">演示沙盒</span>}<a className="button subtle" href="/" aria-current="page"><Icon name="books" />知识库</a><a className="button subtle" href="?view=diagnostics"><Icon name="search" />快照问答</a><a className="button subtle" href="?view=support"><Icon name="support" />技术客服</a><button className="button subtle" disabled={busy} onClick={logout}><Icon name="logout" />{demo ? '退出沙盒' : '退出'}</button></nav></header>
+    <header className="knowledge-topbar"><Brand /><nav className="support-topnav" aria-label="工作台导航">{demo && <span className="demo-pill">演示沙盒</span>}<a className="button subtle" href="/" aria-current="page"><Icon name="books" size={16} />知识库</a><a className="button subtle" href="?view=diagnostics"><Icon name="search" size={16} />快照问答</a><a className="button subtle" href="?view=support&mode=diagnose"><Icon name="support" size={16} />技术客服</a><button className="button subtle" disabled={busy} onClick={logout}><Icon name="logout" size={16} />{demo ? '退出沙盒' : '退出'}</button></nav></header>
     <main className="knowledge-main">
-      <header className="knowledge-intro"><div><h1>知识库</h1><p>代码结构、历史决定与开发经验，按项目整理；供你和 AI 编码助手共用。遇到具体问题，进入技术客服。</p></div><a className="button secondary" href="?view=support"><Icon name="support" size={19} />开始一次排查<Icon name="arrow" size={17} /></a></header>
-      {error && <div className="knowledge-error"><Notice>{error}</Notice><button className="button" onClick={() => refresh()}>重新连接</button></div>}
-      {!data && !error ? <Spinner label="读取项目知识状态" /> : data && <KnowledgeOverview data={data} />}
-      <footer className="knowledge-footer">采集与归纳由助手完成。这里查看项目覆盖和知识结果。</footer>
+      <header className="knowledge-intro"><h1>项目知识索引</h1><a className="button primary" href="?view=support&mode=diagnose"><Icon name="bug" size={16} />新建排查</a></header>
+      {error && <div className="knowledge-error"><Notice>{error}</Notice><button className="button secondary" onClick={() => refresh()}>重新连接</button></div>}
+      {!data && !error ? <Spinner label="读取中" /> : data && <KnowledgeOverview data={data} />}
     </main>
   </div>;
 }

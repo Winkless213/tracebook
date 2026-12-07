@@ -40,6 +40,9 @@ class ChatReply(Strict):
 class SessionStart(Strict):
     symptom: str = Field(min_length=8, max_length=4000)
     project_id: str | None = Field(default=None, max_length=64)
+    product_version: str | None = Field(default=None, max_length=200)
+    reproduction: str | None = Field(default=None, max_length=4000)
+    log_text: str | None = Field(default=None, max_length=LOG_LIMIT)
 
     @field_validator('symptom')
     @classmethod
@@ -48,6 +51,18 @@ class SessionStart(Strict):
         if len(text) < 8:
             raise ValueError('问题描述至少 8 个字符')
         return text
+
+    @field_validator('product_version', 'reproduction', 'log_text')
+    @classmethod
+    def strip_optional(cls, value):
+        return value.strip() if value is not None else None
+
+    @field_validator('log_text')
+    @classmethod
+    def bounded_start_utf8(cls, value):
+        if value is not None and len(value.encode('utf-8')) > LOG_LIMIT:
+            raise ValueError('日志最多 64000 字节，请只粘贴故障前后的片段')
+        return value
 
 
 class SessionSupplement(Strict):

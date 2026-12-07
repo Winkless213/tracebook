@@ -126,24 +126,23 @@ class DemoQAModel:
             record(self.primary, attempt, 'completed', 12, {'input_tokens': 64, 'output_tokens': 28}, None)
             return {
                 'status': 'insufficient',
-                'summary': '当前演示快照中未命中与该问题直接对应的代码或文档片段。',
+                'summary': '当前快照无匹配代码或文档。',
                 'claims': [],
-                'gaps': ['演示沙盒仅内置 Tracebook 核心架构摘录，请围绕来源校验、中断恢复或检查点分叉提问。'],
+                'gaps': ['仅内置 Tracebook 核心源码摘录。'],
             }
         claims = []
         for src in sources[:2]:
             lines = [line.strip() for line in src['content'].splitlines() if line.strip()]
             quote = lines[-1] if lines else src['content']
-            # quote 必须是 src['content'] 的精确子串
             raw_line = next((line for line in reversed(src['content'].splitlines()) if line.strip()), src['content'])
             claims.append({
-                'text': f"依据 {src['path']}（第 {src['start_line']}–{src['end_line']} 行）：{quote[:80]}",
+                'text': f"{src['path']}:{src['start_line']}–{src['end_line']} — {quote[:48]}",
                 'evidence': [{'source_id': src['id'], 'quote': raw_line}],
             })
         record(self.primary, attempt, 'completed', 18, {'input_tokens': 180, 'output_tokens': 96}, None)
         return {
             'status': 'answered',
-            'summary': f'已在演示快照中核对 {len(claims)} 处直接代码与运维文档依据，所有引用均与快照原文逐字匹配。',
+            'summary': f'命中 {len(claims)} 处源码与运维文档依据。',
             'claims': claims,
             'gaps': [],
         }
@@ -168,21 +167,22 @@ class DemoSupportModel:
         user_ids = [item['id'] for item in by_kind.get('user', [])]
 
         primary_basis = (knowledge_ids[:1] + log_ids[:1]) or (log_ids[:1] + user_ids[:1]) or user_ids[:1]
-        version = payload.get('product_version') or '未标注版本'
+        version = payload.get('product_version') or '当前版本'
         hypotheses = [
             {
-                'text': f'结合版本 {version} 的现场材料与项目知识交叉比对，触发点与已定位的保护门禁/状态恢复分支一致。',
+                'text': f'{version} 触发了代码预设的状态熔断或请求头校验门禁。',
                 'basis': primary_basis,
             }
         ]
         if knowledge_ids and len(evidence) > 1:
+            k_first = by_kind['knowledge'][0]
             hypotheses.append({
-                'text': f"代码快照片段 {knowledge_ids[0]} 已明确记录该分支的触发条件，排除了随机网络抖动导致的未知异常。",
+                'text': f"源码 {k_first.get('path', '模块')} 已定义该保护分支。",
                 'basis': knowledge_ids[:1],
             })
         suggestions = [
-            '对照报告引用的源码行号与运行配置逐项核查（如请求头透传、stop_grace_period 或重试计数状态）。',
-            '如需验证不同版本或补充新日志后的分支表现，可在下方「检查点轨迹与分叉」任选历史节点一键分叉重跑。',
+            '核对引用源码行号与反代请求头 / 重试计数配置。',
+            '展开下方「检查点分叉」改版本或日志对比结论。',
         ]
         record(self.primary, attempt, 'completed', 24, {'input_tokens': 310, 'output_tokens': 145}, None)
         return {
@@ -198,9 +198,9 @@ class DemoSupportModel:
         source_ids = [item['id'] for item in evidence[:2]]
         record(self.primary, attempt, 'completed', 15, {'input_tokens': 140, 'output_tokens': 72}, None)
         if source_ids:
-            text = f"根据项目知识库片段（{', '.join(source_ids)}），建议先核对对应模块入口与状态约束；如需保留完整取证链与断点分叉，请切换到「问题排查」创建工单。"
+            text = f"命中知识片段 {', '.join(source_ids)}，请核对对应入口与状态约束。"
         else:
-            text = '已在演示沙盒收到咨询。关联项目 `tracebook` 后可自动引用代码快照依据，或切到「问题排查」体验 LangGraph 断点续跑与分叉。'
+            text = '关联项目 tracebook 可直接引用源码，或切到「故障排查」测试断点分叉。'
         return {'reply': text, 'source_ids': source_ids, 'needs_diagnosis': True}
 
 
@@ -294,7 +294,7 @@ class DemoWorkspace:
             pid = imported['project']['id']
             self.store.create_question(
                 pid,
-                '进程中断重启后，异步问答如何恢复并防止死循环重复计费？',
+                '进程中断重启后如何防止死循环重复计费？',
                 'demo-seed-question-01',
             )
             self.worker.process_next()
@@ -302,26 +302,22 @@ class DemoWorkspace:
             pid = self.store.projects()[0]['id']
 
         if not self.support.store.sessions():
-            # 示例工单 1：已完成首轮取证分析，停在 awaiting_confirmation，可直接查看多个检查点并体验 Time-Travel Fork
+            # 示例工单 1：已完成首轮取证分析，停在 awaiting_confirmation，可直接查看检查点并体验 Time-Travel Fork
             first = self.support.start(
-                '容器连续重启后异步问答任务进入 failed，提示上次处理被中断，需核查恢复阈值',
+                '容器连续重启后问答任务转为 failed',
                 project_id=pid,
+                product_version='v1.4.0 (Docker / SQLite WAL)',
+                reproduction='generating 阶段连续重启两次，状态转为 failed',
+                log_text=(
+                    '2026-12-07T02:14:09Z WARN worker.recover question=9b12a recovery_count=1 -> status=failed\n'
+                    'Authorization: Bearer sk-demoCredentialAutoRedacted9876543210\n'
+                    'escalate_to=oncall.demo@example.com\n'
+                ),
             )
-            self.support.supplement(
-                first['thread_id'],
-                {
-                    'product_version': 'v1.4.0 (Docker / SQLite WAL)',
-                    'reproduction': '任务处于 generating 阶段时连续两次重启容器，第二次启动后状态转为 failed',
-                    'log_text': (
-                        '2026-12-07T02:14:09Z WARN worker.recover question=9b12a recovery_count=1 -> status=failed\n'
-                        'Authorization: Bearer sk-demoCredentialAutoRedacted9876543210\n'
-                        'escalate_to=oncall.demo@example.com\n'
-                    ),
-                },
-            )
+            _ = first
             # 示例工单 2：停在 LangGraph collect 节点的 interrupt 断点（awaiting_info），可一键填入材料体验断点续跑
             self.support.start(
-                '切换新反代节点后前端提交 POST /api/questions 返回 403 请求缺少来源校验',
+                '切换反代后 POST /api/questions 返回 403',
                 project_id=pid,
             )
 

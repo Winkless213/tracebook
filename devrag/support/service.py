@@ -115,17 +115,46 @@ class SupportService:
             self.store.event(thread_id, 'unresolved', '标记为未解决，等待新线索', node='feedback', checkpoint_id=checkpoint_id)
         return self.view(thread_id)
 
-    def start(self, symptom, project_id=None):
-        request = SessionStart(symptom=symptom, project_id=project_id)
+    def start(self, symptom, project_id=None, product_version=None, reproduction=None, log_text=None):
+        request = SessionStart(
+            symptom=symptom,
+            project_id=project_id,
+            product_version=product_version,
+            reproduction=reproduction,
+            log_text=log_text,
+        )
         if request.project_id and self.retriever:
             self.retriever.store.resolve(request.project_id)
         text, notes = mask_text(request.symptom)
+        extra_raw = {
+            key: value
+            for key, value in {
+                'product_version': request.product_version,
+                'reproduction': request.reproduction,
+                'masked_log': request.log_text,
+            }.items()
+            if value
+        }
+        safe_extra, extra_notes = mask_data(extra_raw) if extra_raw else ({}, [])
+        merged_notes = sorted(set(notes + extra_notes))
         thread_id = str(uuid4())
         self.store.create_session(thread_id, request.project_id, text)
-        self.store.event(thread_id, 'created', '会话已创建，进入 LangGraph 状态机', node='start')
-        state = {'thread_id': thread_id, 'project_id': request.project_id, 'symptom': text, 'product_version': '',
-                 'reproduction': '', 'masked_log': '', 'redaction_notes': notes, 'evidence': [], 'warnings': [],
-                 'report': None, 'status': 'processing', 'error': None, 'case_id': None}
+        self.store.event(thread_id, 'created', '会话已创建', node='start')
+        state = {
+            'thread_id': thread_id,
+            'project_id': request.project_id,
+            'symptom': text,
+            'product_version': safe_extra.get('product_version', ''),
+            'reproduction': safe_extra.get('reproduction', ''),
+            'masked_log': safe_extra.get('masked_log', ''),
+            'redaction_notes': merged_notes,
+            'evidence': [],
+            'warnings': [],
+            'report': None,
+            'status': 'processing',
+            'error': None,
+            'case_id': None,
+        }
         with self._lock(thread_id):
             return self._invoke(thread_id, state)
 

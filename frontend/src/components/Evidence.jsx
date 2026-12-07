@@ -19,12 +19,11 @@ function ConversationEvidence({ sources, source, onSelect, onUnauthorized }) {
     <div className="source-heading"><div><span className="source-id">{source.id}</span><span className="kind-tag">{source.origin === 'experience' ? '候选经验 · 待核实' : '会话记录'}</span></div><h3>{source.path || '会话记录'}</h3><div className="source-meta"><time dateTime={source.time || undefined}>{historyTime(source.time)}</time><span>·</span><span>{ids.length} 条原文依据</span></div></div>
     <div className="source-tabs" role="group" aria-label="证据显示方式"><button id="snippet-tab" aria-pressed={view === 'snippet'} aria-controls="source-content" onClick={() => setView('snippet')}>命中片段</button><button id="document-tab" aria-pressed={view === 'document'} aria-controls="source-content" onClick={() => setView('document')}>脱敏原文</button></div>
     <div id="source-content" className="conversation-source-content" aria-labelledby={view === 'document' ? 'document-tab' : 'snippet-tab'}>
-      {view === 'snippet' ? <><pre className="conversation-text" tabIndex={0}>{source.content}</pre>{source.origin === 'experience' && <p className="conversation-note">候选经验来自历史会话，使用前请逐条核对原文依据。</p>}</> : !ids.length ? <Notice tone="warning">该来源未提供可回查的记录 ID。</Notice> : <>
+      {view === 'snippet' ? <><pre className="conversation-text" tabIndex={0}>{source.content}</pre>{source.origin === 'experience' && <p className="conversation-note">候选经验需核对原文。</p>}</> : !ids.length ? <Notice tone="warning">该来源未提供可回查的记录 ID。</Notice> : <>
         {ids.length > 1 && <label className="conversation-evidence-select">原文依据<select aria-label="选择原文依据" value={recordId} onChange={(event) => setSelectedRecord(event.target.value)}>{ids.map((id, index) => <option key={id} value={id}>依据 {index + 1} · {id}</option>)}</select></label>}
         <HistoryRecordLoader key={recordId} recordId={recordId} onUnauthorized={onUnauthorized} />
       </>}
     </div>
-    <div className="source-footer"><Icon name="lock" size={13} /><span>会话原文以脱敏文本回查，候选经验需核实。</span></div>
   </aside>;
 }
 
@@ -63,7 +62,7 @@ function FileEvidence({ sources, activeId, onSelect, snapshotId, onUnauthorized 
   }, [view, currentDocument, loading]);
   return <aside className="evidence-panel card" id="evidence-panel" tabIndex={-1} aria-labelledby="evidence-title">
     <div className="section-topline"><div className="section-heading"><span className="square-icon"><Icon name="link" size={17} /></span><h2 id="evidence-title">证据上下文</h2></div><span className="evidence-count">{sources.length.toString().padStart(2, '0')}</span></div>
-    {!source ? <div className="evidence-empty"><div className="evidence-placeholder"><span /><span /><span /><span /></div><h3>回到原文，确认每个结论</h3><p>检索或提问后，相关文件会显示在这里。点击回答中的引用，查看对应片段和原始行号。</p><div className="evidence-empty-footer"><Icon name="file" size={15} />文件 · 行号 · 提交版本</div></div> : <>
+    {!source ? <div className="evidence-empty"><Icon name="link" size={22} /><h3>点击引用回查原文</h3></div> : <>
       <label className="source-select-label" htmlFor="source-select">选择证据</label>
       <select id="source-select" className="source-select" value={source.id} onChange={(event) => onSelect(event.target.value)}>{sources.map((item) => <option key={item.id} value={item.id}>{sourceOption(item)}</option>)}</select>
       <div className="source-heading"><div><span className="source-id">{source.id}</span><span className="kind-tag">{KINDS[source.kind] || source.kind}</span></div><h3>{source.path}</h3><div className="source-meta"><code>{shortCommit(source.commit)}</code><span>·</span><span>L{source.start_line}–{source.end_line}</span></div>{source.symbol && <div className="source-symbol">{source.symbol}</div>}</div>
@@ -71,7 +70,6 @@ function FileEvidence({ sources, activeId, onSelect, snapshotId, onUnauthorized 
       <div id="source-content" aria-labelledby={view === 'document' ? 'document-tab' : 'snippet-tab'}>
         {loading || (view === 'document' && !currentDocument && !error) ? <div className="source-loading"><Spinner label="读取原文件" /></div> : error ? <Notice action={<button className="inline-button" onClick={() => setRevision((value) => value + 1)}>重试</button>}>{error}</Notice> : <div className="code-lines" ref={linesContainer} tabIndex={0} aria-label={view === 'document' ? `${source.path} 完整原文` : `${source.path} 命中片段`}><pre>{lines.map((line) => <div key={line.number} className={`code-line ${view === 'document' && line.number >= source.start_line && line.number <= source.end_line ? 'line-highlight' : ''}`}><span className="line-number" aria-hidden="true">{line.number}</span><code>{line.text || ' '}</code></div>)}</pre></div>}
       </div>
-      <div className="source-footer"><Icon name="lock" size={13} /><span>原文按文本展示，代码不会执行。</span></div>
       <details className="source-fingerprint"><summary>文件校验值</summary><code>{currentDocument?.sha256 || source.sha256}</code></details>
     </>}
   </aside>;
